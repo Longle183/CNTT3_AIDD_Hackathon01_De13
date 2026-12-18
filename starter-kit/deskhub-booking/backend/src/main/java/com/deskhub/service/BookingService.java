@@ -1,8 +1,11 @@
 package com.deskhub.service;
 
+import com.deskhub.dto.CheckoutBookingRequest;
 import com.deskhub.dto.CreateBookingRequest;
 import com.deskhub.dto.ExtendBookingRequest;
 import com.deskhub.dto.ExtendBookingResponse;
+import com.deskhub.dto.MonthlyReportResponse;
+import com.deskhub.dto.ZoneTypeReportRow;
 import com.deskhub.exception.ApiException;
 import com.deskhub.model.Booking;
 import com.deskhub.model.BookingExtension;
@@ -14,10 +17,14 @@ import com.deskhub.repository.BookingRepository;
 import com.deskhub.repository.ZoneRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -31,6 +38,8 @@ public class BookingService {
   public static final int MAX_EXTENSIONS = 3;
   public static final int MAX_CUSTOMER_ACTIVE_DAYS = 20;
   public static final int FULL_RATE_EXTENSION_DAYS = 5;
+  public static final int MAX_OVERSTAY_BILLABLE_DAYS = 3;
+  public static final int LOST_CARD_FEE = 200_000;
   private static final List<BookingStatus> ACTIVE_STATUSES = List.of(BookingStatus.RESERVED, BookingStatus.ACTIVE);
 
   private final BookingRepository bookingRepository;
@@ -226,6 +235,100 @@ public class BookingService {
       throw new ApiException(HttpStatus.NOT_FOUND, "Booking not found");
     }
     return bookingExtensionRepository.findByBookingIdOrderByIdAsc(id);
+  }
+
+  private boolean parseCardReturned(CheckoutBookingRequest request) {
+    if (request == null || request.getCardReturned() == null || !request.getCardReturned().isBoolean()) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "cardReturned must be a boolean (true or false)");
+    }
+    return request.getCardReturned().booleanValue();
+  }
+
+  @Transactional
+  public Booking checkoutBooking(Long id, CheckoutBookingRequest request) {
+    boolean cardReturned = parseCardReturned(request);
+    Booking booking = bookingRepository.findById(id)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Booking not found"));
+    if (booking.getStatus() != BookingStatus.ACTIVE) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only ACTIVE bookings can be checked out");
+    }
+
+    LocalDate today = getToday();
+    long rawOverstayDays = ChronoUnit.DAYS.between(booking.getEndDate(), today);
+    int overstayDays = (int) Math.max(0, rawOverstayDays);
+    int billableOverstayDays = Math.min(overstayDays, MAX_OVERSTAY_BILLABLE_DAYS);
+
+    int overstayFee = booking.getZone().getDailyRate() * billableOverstayDays;
+    int cardFee = cardReturned ? 0 : LOST_CARD_FEE;
+    int totalDeduction = overstayFee + cardFee;
+    int deposit = booking.getDeposit();
+
+    int refundAmount;
+    int extraCharge;
+    if (deposit >= totalDeduction) {
+      refundAmount = deposit - totalDeduction;
+      extraCharge = 0;
+    } else {
+      refundAmount = 0;
+      extraCharge = totalDeduction - deposit;
+    }
+
+    booking.setOverstayFee(overstayFee);
+    booking.setCardFee(cardFee);
+    booking.setRefundAmount(refundAmount);
+    booking.setExtraCharge(extraCharge);
+    booking.setStatus(BookingStatus.COMPLETED);
+    booking.setCheckoutDate(today);
+    return bookingRepository.save(booking);
+  }
+
+  public MonthlyReportResponse getMonthlyReport(String monthParam) {
+    if (monthParam == null || !monthParam.matches("^\\d{4}-\\d{2}$")) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "month must be a valid YYYY-MM value");
+    }
+    YearMonth targetMonth;
+    try {
+      targetMonth = YearMonth.parse(monthParam);
+    } catch (DateTimeParseException ex) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "month is not a valid calendar month");
+    }
+
+    LocalDate start = targetMonth.atDay(1);
+    LocalDate end = targetMonth.atEndOfMonth();
+    List<Booking> completed = bookingRepository.findByStatusAndCheckoutDateBetween(BookingStatus.COMPLETED, start, end);
+
+    Map<ZoneType, Integer> counts = new EnumMap<>(ZoneType.class);
+    Map<ZoneType, Long> revenues = new EnumMap<>(ZoneType.class);
+    for (ZoneType type : ZoneType.values()) {
+      counts.put(type, 0);
+      revenues.put(type, 0L);
+    }
+
+    for (Booking booking : completed) {
+      if (booking.getZone() == null || booking.getZone().getZoneType() == null) {
+        continue;
+      }
+      ZoneType type = booking.getZone().getZoneType();
+      long bookingRevenue = (long) booking.getBookingFee()
+          + booking.getExtensionFee()
+          + booking.getOverstayFee()
+          + booking.getCardFee();
+      counts.put(type, counts.get(type) + 1);
+      revenues.put(type, revenues.get(type) + bookingRevenue);
+    }
+
+    List<ZoneTypeReportRow> groups = new ArrayList<>();
+    int totalBookings = 0;
+    long totalRevenue = 0L;
+    for (ZoneType type : List.of(ZoneType.OPEN, ZoneType.QUIET, ZoneType.PRIVATE)) {
+      int count = counts.get(type);
+      long rev = revenues.get(type);
+      groups.add(new ZoneTypeReportRow(type, count, rev));
+      totalBookings += count;
+      totalRevenue += rev;
+    }
+
+    return new MonthlyReportResponse(monthParam, groups, totalBookings, totalRevenue);
   }
 
   public Booking createBooking(CreateBookingRequest request) {

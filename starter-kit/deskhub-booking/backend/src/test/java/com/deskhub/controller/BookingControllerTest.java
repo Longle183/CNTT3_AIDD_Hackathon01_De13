@@ -116,4 +116,24 @@ class BookingControllerTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.history[0].fee").value(300000));
   }
+
+  @Test
+  void postCheckout_returns200WithSettledBooking() throws Exception {
+    Booking b = new Booking();
+    b.setId(6L);
+    b.setStatus(BookingStatus.COMPLETED);
+    b.setOverstayFee(540000);
+    b.setCardFee(200000);
+    b.setRefundAmount(0);
+    b.setExtraCharge(240000);
+    b.setCheckoutDate(LocalDate.parse("2026-12-15"));
+    when(bookingService.checkoutBooking(eq(6L), any())).thenReturn(b);
+
+    mockMvc.perform(post("/api/bookings/6/checkout")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"cardReturned\": false}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.booking.status").value("COMPLETED"))
+        .andExpect(jsonPath("$.booking.extraCharge").value(240000));
+  }
 }
