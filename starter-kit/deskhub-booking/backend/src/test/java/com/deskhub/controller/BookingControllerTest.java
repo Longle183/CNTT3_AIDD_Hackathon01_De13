@@ -1,16 +1,21 @@
 package com.deskhub.controller;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.deskhub.dto.ExtendBookingResponse;
 import com.deskhub.exception.ApiException;
 import com.deskhub.exception.GlobalExceptionHandler;
 import com.deskhub.model.Booking;
+import com.deskhub.model.BookingExtension;
 import com.deskhub.model.BookingStatus;
 import com.deskhub.service.BookingService;
+import java.time.LocalDate;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,6 +23,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(BookingController.class)
@@ -66,5 +72,48 @@ class BookingControllerTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.booking.id").value(1))
         .andExpect(jsonPath("$.booking.status").value("ACTIVE"));
+  }
+
+  @Test
+  void postExtend_returns200WithBookingFeeAndHistory() throws Exception {
+    Booking b = new Booking();
+    b.setId(10L);
+    b.setEndDate(LocalDate.parse("2026-12-28"));
+    b.setExtensionCount(1);
+    b.setExtensionFee(710000);
+
+    BookingExtension ext = new BookingExtension();
+    ext.setId(1L);
+    ext.setBookingId(10L);
+    ext.setPreviousEndDate(LocalDate.parse("2026-12-20"));
+    ext.setNewEndDate(LocalDate.parse("2026-12-28"));
+    ext.setExtraDays(8);
+    ext.setFee(710000);
+    ext.setExtendedDate(LocalDate.parse("2026-12-15"));
+
+    when(bookingService.extendBooking(eq(10L), any()))
+        .thenReturn(new ExtendBookingResponse(b, 710000, List.of(ext)));
+
+    mockMvc.perform(post("/api/bookings/10/extend")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"extraDays\": 8}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.booking.id").value(10))
+        .andExpect(jsonPath("$.fee").value(710000))
+        .andExpect(jsonPath("$.history[0].extraDays").value(8));
+  }
+
+  @Test
+  void getExtensions_returnsHistoryList() throws Exception {
+    BookingExtension ext = new BookingExtension();
+    ext.setId(1L);
+    ext.setBookingId(10L);
+    ext.setExtraDays(3);
+    ext.setFee(300000);
+    when(bookingService.getExtensionHistory(10L)).thenReturn(List.of(ext));
+
+    mockMvc.perform(get("/api/bookings/10/extensions"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.history[0].fee").value(300000));
   }
 }
