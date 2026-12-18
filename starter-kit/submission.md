@@ -1,8 +1,8 @@
 # PHIẾU NỘP BÀI – HACKATHON 01
 
 - **Mã đề:** 13
-- **Họ và tên:** (Điền họ và tên sinh viên)
-- **Lớp:** (Điền lớp)
+- **Họ và tên:** Lê Thành Long
+- **Lớp:** CNTT3
 - **Link repository GitHub:** https://github.com/Longle183/CNTT3_AIDD_Hackathon01_De13
 - **Hệ điều hành:** Windows
 - **Phiên bản Java, Node.js:** Java 17.0.9 (GraalVM CE 17.0.9), Node.js v22.18.0
