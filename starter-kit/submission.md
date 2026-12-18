@@ -65,9 +65,9 @@ Ghi các ca: quá hạn 1–3 ngày, quá hạn từ 4 ngày (chạm trần 3 ng
 
 | STT | Đoạn mã lỗi | Hậu quả khi chạy thật (ví dụ bằng dữ liệu mẫu) | Cách sửa đúng |
 |---|---|---|---|
-| 1 | | | |
-| 2 | | | |
-| 3 | | | |
+| 1 | `BookingService.calculateExtensionFee` (dòng 216): `zone.setDailyRate((int) Math.round(zone.getDailyRate() * 0.7));` sửa trực tiếp thuộc tính `dailyRate` trên JPA entity `Zone` đang nằm trong `@Transactional`. | Hibernate tự động lưu giá ngày đã giảm 30% xuống bảng `zones` trong MySQL, vi phạm quy tắc "gia hạn không được làm thay đổi giá ngày của khu". VD: gia hạn đơn `#10` (khu `Open Hall B`, giá `100.000/ngày`) thêm `8` ngày → giá ngày của `Open Hall B` bị đổi thành `70.000/ngày`; mọi đơn mới tạo ở `Open Hall B`, các lần gia hạn sau hoặc phí quá hạn đơn `#5` sẽ bị tính sai theo `70.000/ngày`. | Không gọi `zone.setDailyRate(...)`; dùng biến cục bộ `int discountedRate = (int) Math.round(zone.getDailyRate() * 0.7);` rồi cộng `discountedRate * (extraDays - FULL_PRICE_EXTRA_DAYS)` vào `fee`. |
+| 2 | `BookingRepository` (dòng 141) và `BookingService.heldDaysOfOtherBookings` (dòng 298): `findByCustomerNameAndStatusNot(booking.getCustomerName(), BookingStatus.COMPLETED)` chỉ loại đơn `COMPLETED` nên vẫn cộng cả đơn `CANCELLED` vào hạn mức 20 ngày. | Các đơn đã huỷ bị tính vào tổng số ngày của khách, gây từ chối gia hạn oan (`409 Conflict`). VD: `Ly Hoang Yen` có `#11` (`RESERVED`, 4 ngày) và `#12` (`CANCELLED`, 12 ngày); khi gia hạn `#11` thêm `8` ngày, tổng hợp lệ là `4 + 8 = 12 ≤ 20` nhưng do cộng thêm `12` ngày của đơn `#12` đã huỷ nên vượt 20 ngày và bị trả `409`. | Thay bằng `bookingRepository.findByCustomerNameAndStatusIn(booking.getCustomerName(), ACTIVE_STATUSES)` để chỉ tính các đơn có trạng thái `RESERVED` và `ACTIVE`. |
+| 3 | `BookingService.heldDaysOfOtherBookings` (dòng 297–301) không loại trừ chính đơn `booking` đang gia hạn, sau đó dòng 321 lại cộng tiếp `lengthOf(booking.getStartDate(), newEndDate)`. | Số ngày cũ của chính đơn đang gia hạn bị đếm trùng 2 lần khi kiểm tra hạn mức 20 ngày, khiến các yêu cầu gia hạn hợp lệ bị chặn (`409 Conflict`). VD: `Nguyen Minh Anh` có `#1` (5 ngày) và `#7` (10 ngày); gia hạn `#1` thêm `5` ngày có tổng đúng `10 + 10 = 20` (được phép), nhưng mã lỗi tính `(5 + 10) + 10 = 25 > 20` → `409`. Tương tự `#10` (7 ngày) thêm `8` ngày bị tính `7 + 15 = 22 > 20` → `409`. | Trong `heldDaysOfOtherBookings`, thêm `.filter(other -> !other.getId().equals(booking.getId()))` trước khi tính tổng để chỉ cộng các đơn khác của cùng khách. |
 
 ---
 
